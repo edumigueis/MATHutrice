@@ -22,6 +22,7 @@ from decimal import Decimal
 from mathutrice import models
 from mathutrice.referentiel import REFERENTIEL
 from mathutrice.seed import seed_missing
+from mathutrice.production_signals import report_caught_exception, start_signals
 import msal
 import uvicorn
 import shutil
@@ -88,6 +89,8 @@ async def lifespan(app: FastAPI):
     create_db_and_tables()
     seed_missing(engine)
 
+    app.state.signals = start_signals()
+
     scheduler = BackgroundScheduler()
     scheduler.add_job(cleanup_old_conversations, "interval", hours=1)
     scheduler.start()
@@ -95,6 +98,8 @@ async def lifespan(app: FastAPI):
     yield
 
     scheduler.shutdown()
+    if app.state.signals is not None:
+        app.state.signals.shutdown()
 
 
 # ------------------------------------------------------------------
@@ -163,6 +168,21 @@ from mathutrice.fonctions_python.type_questions.qro_generator import (  # noqa: 
 from mathutrice.lacune_evaluation.LLM_as_Evaluator import (  # noqa: E402
     diagnostiquer_depuis_competence,
 )
+
+@app.middleware("http")
+async def production_signals_context(request: Request, call_next):
+    """Run each request in a PostHog context that names the signed-in user.
+
+    Defined above SessionMiddleware's line below, so that it runs after the
+    session is loaded.
+    """
+    signals = getattr(request.app.state, "signals", None)
+    if signals is None:
+        return await call_next(request)
+    user = request.session.get("user") or {}
+    with signals.request_context(user.get("email")):
+        return await call_next(request)
+
 
 app.add_middleware(
         SessionMiddleware,
