@@ -57,6 +57,31 @@ The Design Document for this fork is
 [EPF-MDE/MATHutrice#108](https://github.com/EPF-MDE/MATHutrice/issues/108);
 its working copy is [`docs/design-document.md`](docs/design-document.md).
 
+## Deployment
+
+The fork is deployed to two Azure App Service apps on one plan: **Fork staging**
+and **Fork production**. Each runs the same Docker image (see the `Dockerfile`),
+one process: `uvicorn`, which also runs the hourly clean-up of old conversations.
+
+- **Staging, automatic.** A push to `course-2026` runs the `architecture` and
+  `test` jobs of `.github/workflows/ci.yml`. Only if both pass, `deploy-staging`
+  builds one image tagged with the commit, pushes it to `ghcr.io`, writes the
+  environment's settings to the app and waits until it answers. Pull requests
+  never deploy. The package must be **Public** in its Package settings, so that
+  Azure can pull it.
+- **Production, by hand.** Run the *Promote to production* workflow
+  (`.github/workflows/promote.yml`). It builds nothing: it takes the newest
+  push run of `course-2026` whose `deploy-staging` passed (logging each run it
+  skips) and deploys that run's image to production.
+- **Settings.** Each GitHub Environment (`staging`, `production`) holds five
+  variables (`AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`,
+  `AZURE_RESOURCE_GROUP`, `AZURE_WEBAPP_NAME`) and its own secrets
+  `DEV_LOGIN_KEY`, `SESSION_SECRET` and `LLM_API_KEY`, plus optionally
+  `POSTHOG_PROJECT_TOKEN`. The other settings are constants in the deploy action
+  (`.github/actions/deploy-to-app-service/action.yml`).
+- **Data.** SQLite lives on the container's disk: it is reseeded at each deploy
+  (issue #104).
+
 ## Configuration
 
 Every variable the application reads is listed, with comments, in
