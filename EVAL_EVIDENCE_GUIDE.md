@@ -121,8 +121,9 @@ The staging proof the Lab asks for (a temporary raising route on the deployed ap
 
 ## 5. Pull requests and commits
 
-- Main PR (fork, `question-generation` → `course-2026`): filled in below once opened.
-- Red architecture PR (a private import, kept as the link, then closed): filled in below once opened.
+- Main PR (fork, `question-generation` → `course-2026`): <https://github.com/edumigueis/MATHutrice/pull/1>. `architecture` and `test` green: <https://github.com/edumigueis/MATHutrice/actions/runs/49121399323>; `deploy-staging` skipped, as it must be on a pull request.
+- Red architecture PR (a private import, closed, not merged): <https://github.com/edumigueis/MATHutrice/pull/2>. `architecture` red, `test` green: <https://github.com/edumigueis/MATHutrice/actions/runs/49121411036>.
+- Not done: the Lab 2 red-then-green pull request for the test, the ruleset requiring `architecture` and `test`, and making the clean bench the default branch in Settings. Those are fork settings and yours. To keep PRs mergeable I merged `course-2026` into `question-generation` with the `ours` strategy (commit `6c5c0da`): its first Lab 1 attempt is superseded by the clean bench.
 
 Commits on top of the clean bench (oldest first): `4aaab4a` `f9e4139` `acc5194` `f3bbd3f` `d4976de` `9523f8d` `85b030a` `54b049a` `dd3e55e` `4d1b992` (earlier work), then `8b294eb` `2259111` `d12e530` (design docs), `10f497f` `ea32876` `ef09654` `e418604` (deploy), `75f191f` `7ca0c54` `0968fde` `1fe2453` `31104c0` (PostHog).
 
