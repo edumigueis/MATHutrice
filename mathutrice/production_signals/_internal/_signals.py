@@ -1,6 +1,6 @@
 import logging
 import os
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 
 import posthog
 from opentelemetry._logs import set_logger_provider
@@ -61,6 +61,13 @@ class Signals:
                 posthog.identify_context(email)
             yield
 
+    @contextmanager
+    def job_context(self, name: str):
+        with posthog.new_context(client=self.client):
+            posthog.identify_context(f"mathutrice-{name}")
+            posthog.tag("job", name)
+            yield
+
     def capture_exception(self, exception: BaseException) -> None:
         """Report an exception the code caught and answered for itself."""
         self.client.capture_exception(exception)
@@ -97,3 +104,14 @@ def report_caught_exception(exception: BaseException) -> None:
     """
     if _current is not None:
         _current.capture_exception(exception)
+
+
+def background_job(name: str):
+    """Run a job that no request started (a scheduler thread) in its own context.
+
+    Its errors carry the identity `mathutrice-<name>` and the tag `job`, instead
+    of a random anonymous id. Does nothing while PostHog is off.
+    """
+    if _current is None:
+        return nullcontext()
+    return _current.job_context(name)

@@ -5,6 +5,7 @@ the settings the app refuses to start without get dummy values.
 """
 
 import os
+import tempfile
 
 import dotenv
 
@@ -16,7 +17,8 @@ os.environ.update(
     LLM_MODEL="dummy",
     SESSION_SECRET="dummy-session-secret",
     AUTH_MODE="dev",
-    DATABASE_URL="sqlite://",
+    DATABASE_URL="sqlite:///"
+    + os.path.join(tempfile.mkdtemp(), "test.db").replace("\\", "/"),
 )
 for _name in ("POSTHOG_PROJECT_TOKEN", "POSTHOG_HOST", "POSTHOG_ENVIRONMENT"):
     os.environ.pop(_name, None)

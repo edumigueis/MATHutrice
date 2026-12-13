@@ -61,3 +61,53 @@ def test_a_route_that_raises_still_answers_500_with_posthog_off():
 
     assert response.status_code == 500
     assert response.text == "Internal Server Error"
+
+
+def _signals_on(monkeypatch):
+    monkeypatch.setenv("POSTHOG_PROJECT_TOKEN", "phc_test")
+    monkeypatch.setenv("POSTHOG_HOST", "http://127.0.0.1:9")
+    monkeypatch.setenv("POSTHOG_ENVIRONMENT", "test")
+
+
+def test_a_background_job_is_named_not_anonymous(monkeypatch):
+    from posthog.contexts import get_context_distinct_id
+
+    from mathutrice.production_signals import background_job
+
+    with background_job("x"):  # off: runs, names nobody
+        assert get_context_distinct_id() is None
+
+    _signals_on(monkeypatch)
+    signals = start_signals()
+    try:
+        with background_job("cleanup_old_conversations"):
+            assert get_context_distinct_id() == "mathutrice-cleanup_old_conversations"
+    finally:
+        signals.shutdown()
+
+
+def test_the_signed_in_email_reaches_the_route_and_its_streamed_body(monkeypatch):
+    from fastapi.responses import StreamingResponse
+    from fastapi.testclient import TestClient
+    from posthog.contexts import get_context_distinct_id
+
+    from mathutrice.app import app
+
+    seen = {}
+
+    @app.get("/_who")
+    async def who():
+        seen["route"] = get_context_distinct_id()
+
+        def body():
+            seen["stream"] = get_context_distinct_id()
+            yield "ok"
+
+        return StreamingResponse(body())
+
+    _signals_on(monkeypatch)
+    with TestClient(app) as client:
+        client.post("/dev/login", data={"email": "eleve@epf.fr"})
+        client.get("/_who")
+
+    assert seen == {"route": "eleve@epf.fr", "stream": "eleve@epf.fr"}

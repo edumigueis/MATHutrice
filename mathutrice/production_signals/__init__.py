@@ -7,6 +7,16 @@ raises ValueError naming the first missing one.
 answered for itself; it does nothing while PostHog is off.
 """
 
-from ._internal._signals import Signals, report_caught_exception, start_signals
+from ._internal._signals import (
+    Signals,
+    background_job,
+    report_caught_exception,
+    start_signals,
+)
 
-__all__ = ["Signals", "report_caught_exception", "start_signals"]
+__all__ = [
+    "Signals",
+    "background_job",
+    "report_caught_exception",
+    "start_signals",
+]

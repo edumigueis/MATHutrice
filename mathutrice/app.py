@@ -22,7 +22,11 @@ from decimal import Decimal
 from mathutrice import models
 from mathutrice.referentiel import REFERENTIEL
 from mathutrice.seed import seed_missing
-from mathutrice.production_signals import report_caught_exception, start_signals
+from mathutrice.production_signals import (
+    background_job,
+    report_caught_exception,
+    start_signals,
+)
 import msal
 import uvicorn
 import shutil
@@ -84,6 +88,12 @@ def cleanup_old_conversations():
         session.commit()
 
 
+def run_cleanup_job():
+    """The scheduler thread has no request: name the job, not a random id."""
+    with background_job("cleanup_old_conversations"):
+        cleanup_old_conversations()
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     create_db_and_tables()
@@ -92,7 +102,7 @@ async def lifespan(app: FastAPI):
     app.state.signals = start_signals()
 
     scheduler = BackgroundScheduler()
-    scheduler.add_job(cleanup_old_conversations, "interval", hours=1)
+    scheduler.add_job(run_cleanup_job, "interval", hours=1)
     scheduler.start()
 
     yield
