@@ -1,0 +1,80 @@
+name: Deploy an image to an App Service app
+description: >
+  Point the app at an image, write its settings, restart it and wait until it
+  answers. The caller has signed in to Azure and runs in the environment whose
+  settings these are.
+
+inputs:
+  resource-group: {required: true, description: The app's resource group}
+  app-name: {required: true, description: The app's name; its address is <name>.azurewebsites.net}
+  image: {required: true, description: "Full image reference, with its commit tag"}
+  environment-name: {required: true, description: staging or production}
+  dev-login-key: {required: true, description: This environment's sign-in key}
+  session-secret: {required: true, description: This environment's session secret}
+  llm-api-key: {required: true, description: The Mistral key}
+  posthog-project-token: {required: false, default: "", description: Empty keeps PostHog off}
+
+runs:
+  using: composite
+  steps:
+    - name: Point the app at the image
+      shell: bash
+      env:
+        RG: ${{ inputs.resource-group }}
+        APP: ${{ inputs.app-name }}
+        IMAGE: ${{ inputs.image }}
+      run: |
+        az webapp config container set --name "$APP" --resource-group "$RG" \
+          --container-image-name "$IMAGE" --container-registry-url https://ghcr.io \
+          --output none
+
+    - name: Write the environment's settings
+      shell: bash
+      env:
+        RG: ${{ inputs.resource-group }}
+        APP: ${{ inputs.app-name }}
+        ENVIRONMENT: ${{ inputs.environment-name }}
+        DEV_LOGIN_KEY: ${{ inputs.dev-login-key }}
+        SESSION_SECRET: ${{ inputs.session-secret }}
+        LLM_API_KEY: ${{ inputs.llm-api-key }}
+        POSTHOG_PROJECT_TOKEN: ${{ inputs.posthog-project-token }}
+      run: |
+        # Secrets come from the GitHub Environment; the rest is the same in both.
+        settings=(
+          "DEV_LOGIN_KEY=$DEV_LOGIN_KEY"
+          "SESSION_SECRET=$SESSION_SECRET"
+          "LLM_API_KEY=$LLM_API_KEY"
+          "AUTH_MODE=dev"
+          "WEBSITES_PORT=8000"
+          "WEBSITES_ENABLE_APP_SERVICE_STORAGE=false"
+          "DATABASE_URL=sqlite:///./mathutrice.db"
+          "LLM_BASE_URL=https://api.mistral.ai/v1"
+          "LLM_MODEL=ministral-14b-latest"
+        )
+        # All three PostHog settings, or none: the app refuses to start on one or two.
+        if [ -n "$POSTHOG_PROJECT_TOKEN" ]; then
+          settings+=(
+            "POSTHOG_PROJECT_TOKEN=$POSTHOG_PROJECT_TOKEN"
+            "POSTHOG_HOST=https://eu.i.posthog.com"
+            "POSTHOG_ENVIRONMENT=$ENVIRONMENT"
+          )
+        fi
+        az webapp config appsettings set --name "$APP" --resource-group "$RG" \
+          --settings "${settings[@]}" --output none
+
+    - name: Restart and wait until the app answers
+      shell: bash
+      env:
+        RG: ${{ inputs.resource-group }}
+        APP: ${{ inputs.app-name }}
+      run: |
+        az webapp restart --name "$APP" --resource-group "$RG"
+        # /dev/login is served without a session: a 200 means the app is up.
+        for i in $(seq 1 40); do
+          code=$(curl -s -o /dev/null -w '%{http_code}' "https://$APP.azurewebsites.net/dev/login" || true)
+          echo "attempt $i: HTTP $code"
+          [ "$code" = 200 ] && exit 0
+          sleep 15
+        done
+        echo "::error::$APP did not answer within 10 minutes"
+        exit 1
