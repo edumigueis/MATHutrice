@@ -51,6 +51,12 @@ may sign in.
 To check that a fresh clone actually works, follow
 [`docs/smoke-test.md`](docs/smoke-test.md).
 
+## Design
+
+The Design Document for this fork is
+[EPF-MDE/MATHutrice#108](https://github.com/EPF-MDE/MATHutrice/issues/108);
+its working copy is [`docs/design-document.md`](docs/design-document.md).
+
 ## Configuration
 
 Every variable the application reads is listed, with comments, in

@@ -2,9 +2,7 @@
 
 v0 is kept in `design-document-v0.md` (post it as a comment on the issue). v1 gives each non-functional requirement a number and its source.
 
-Draft kept in the fork. To publish: open it as a public issue on EPF-MDE/MATHutrice titled
-"Design Document — Eduardo Migueis", link that issue from the README, and post the questions
-on EPF-MDE/MATHutrice#40.
+Published as [EPF-MDE/MATHutrice#108](https://github.com/EPF-MDE/MATHutrice/issues/108) (v0 is its first comment); questions posted on #40. This file is the working copy.
 
 ## 1. Questions for the product owner
 
