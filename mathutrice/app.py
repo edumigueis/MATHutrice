@@ -2362,3 +2362,5 @@ if __name__ == "__main__":
         host="0.0.0.0",
         port=8000,
     )
+# Demo: a private name of another package (must turn the Architecture Check red).
+from mathutrice.question_generation._internal._generate import generate_questions as _demo  # noqa: E402,F401
