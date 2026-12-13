@@ -1,6 +1,6 @@
 # Spec: question_generation, a Deep Module that returns questions inside a time budget
 
-Sub-issue of "Design Document — Eduardo Migueis". Draft to post with `gh issue create`.
+Posted as [EPF-MDE/MATHutrice#109](https://github.com/EPF-MDE/MATHutrice/issues/109), linked from the Design Document, [#108](https://github.com/EPF-MDE/MATHutrice/issues/108) (GitHub refused the sub-issue API to a non-member, so the link is a comment).
 
 ## What it hides
 Threads, the cap on concurrent LLM calls, the per-call timeout, the retry on invalid output, and the logging of failures. Callers do not know the LLM is slow, flaky or called in parallel.
