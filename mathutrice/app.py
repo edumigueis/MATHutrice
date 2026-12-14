@@ -158,7 +158,7 @@ from mathutrice.fonctions_python.chatbot import (  # noqa: E402
     chat_stream_with_history,
     reset_conversation,
 )
-from mathutrice.fonctions_python.main import generate_mixed_test  # noqa: E402
+from mathutrice.fonctions_python.main import generate_evaluation_test  # noqa: E402
 from mathutrice.fonctions_python.session_generator import (  # noqa: E402
     build_notion_data_with_scores,
     generate_next_question,
@@ -2211,34 +2211,24 @@ async def evaluation_endpoint(
         notion_data = build_notion_data_with_scores(data.notion_key, sso_id, session)
         notion_nom = notion_data["notion_nom"]
 
-        q_bas = generate_mixed_test(
-            notion=data.notion_key,
-            niveau="basique",
-            n_qcm=split(n_bas)[0],
-            n_qro=split(n_bas)[1],
-            n_steps=split(n_bas)[2],
-            notion_data_override=notion_data,
+        questions, n_asked = generate_evaluation_test(
+            notion_data,
+            [
+                ("basique", *split(n_bas)),
+                ("solide", *split(n_sol)),
+                ("expert", *split(n_exp)),
+            ],
         )
 
-        q_sol = generate_mixed_test(
-            notion=data.notion_key,
-            niveau="solide",
-            n_qcm=split(n_sol)[0],
-            n_qro=split(n_sol)[1],
-            n_steps=split(n_sol)[2],
-            notion_data_override=notion_data,
-        )
-
-        q_exp = generate_mixed_test(
-            notion=data.notion_key,
-            niveau="expert",
-            n_qcm=split(n_exp)[0],
-            n_qro=split(n_exp)[1],
-            n_steps=split(n_exp)[2],
-            notion_data_override=notion_data,
-        )
-
-        questions = q_bas + q_sol + q_exp
+        if not questions:
+            return JSONResponse(
+                status_code=503,
+                content={
+                    "ok": False,
+                    "error": "Le service de génération est saturé ou indisponible. "
+                    "Aucune question n'a pu être créée : réessayez dans une minute.",
+                },
+            )
 
         seen = set()
         unique_questions = []
@@ -2259,6 +2249,7 @@ async def evaluation_endpoint(
             "questions": questions,
             "notion_nom": notion_nom,
             "n_questions": len(questions),
+            "n_missing": n_asked - len(questions),
         }
 
     except Exception as e:

@@ -63,6 +63,14 @@ def parse_json(raw: str) -> dict:
     return data
 
 
+def call_llm(prompt: str) -> str:
+    """One raw LLM call: the prompt in, the model's text out. No retry here."""
+    response = client.chat.completions.create(
+        model=MODEL, messages=[{"role": "user", "content": prompt}]
+    )
+    return response.choices[0].message.content
+
+
 # ─── APPEL MISTRAL AVEC RETRY ─────────────────────────────────────────────────
 
 
