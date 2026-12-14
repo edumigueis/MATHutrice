@@ -1,0 +1,74 @@
+name: CI
+
+# Runs on every pull request, and on every push to the default branch, so a
+# change that breaks the package boundaries is seen before it is merged. A push
+# to the default branch that passes both checks is then deployed to staging.
+on:
+  pull_request:
+  push:
+    branches: [course-2026]
+
+jobs:
+  architecture:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      # uv installs the Python in .python-version and the versions in uv.lock.
+      - run: uv sync --locked
+      # A step that exits non-zero fails the job, which turns the check red.
+      - name: Private names stay inside their package
+        run: uv run tach check
+      - name: No import cycle between packages
+        run: uv run python scripts/check_cycles.py
+
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv sync --locked
+      - run: uv run pytest
+
+  # Deploy on green: it needs both checks, runs only on a push to the default
+  # branch (never on a pull request), and builds the one image of this commit.
+  deploy-staging:
+    name: deploy-staging
+    needs: [architecture, test]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/course-2026'
+    runs-on: ubuntu-latest
+    environment: staging
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # The image is named after the commit; the Promotion finds it by that tag.
+      - name: Name the image
+        run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}:${GITHUB_SHA}" >> "$GITHUB_ENV"
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: ${{ env.IMAGE }}
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - uses: ./.github/actions/deploy-to-app-service
+        with:
+          resource-group: ${{ vars.AZURE_RESOURCE_GROUP }}
+          app-name: ${{ vars.AZURE_WEBAPP_NAME }}
+          image: ${{ env.IMAGE }}
+          environment-name: staging
+          dev-login-key: ${{ secrets.DEV_LOGIN_KEY }}
+          session-secret: ${{ secrets.SESSION_SECRET }}
+          llm-api-key: ${{ secrets.LLM_API_KEY }}
+          posthog-project-token: ${{ secrets.POSTHOG_PROJECT_TOKEN }}

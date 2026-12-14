@@ -1552,6 +1552,7 @@
                 const data = await res.json();
                 if (!data.ok) throw new Error(data.error || 'Erreur serveur');
                 questions = data.questions; sessionType = 'evaluation'; notionNom = data.notion_nom;
+                if (data.n_missing > 0) alert(data.n_missing + ' question(s) n\'ont pas pu être générées (service saturé). Votre test en compte ' + data.n_questions + '.');
                 currentIndex = 0; updateHeader(); resetAttempts(); saveSession(); showQuestion();
             } catch (e) { document.getElementById('loadingTitle').textContent = 'Erreur : ' + e.message; }
         }

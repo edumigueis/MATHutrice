@@ -20,6 +20,13 @@ from mathutrice.database import Session as DBSession
 from apscheduler.schedulers.background import BackgroundScheduler
 from decimal import Decimal
 from mathutrice import models
+from mathutrice.referentiel import REFERENTIEL
+from mathutrice.seed import seed_missing
+from mathutrice.production_signals import (
+    background_job,
+    report_caught_exception,
+    start_signals,
+)
 import msal
 import uvicorn
 import shutil
@@ -81,17 +88,28 @@ def cleanup_old_conversations():
         session.commit()
 
 
+def run_cleanup_job():
+    """The scheduler thread has no request: name the job, not a random id."""
+    with background_job("cleanup_old_conversations"):
+        cleanup_old_conversations()
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     create_db_and_tables()
+    seed_missing(engine)
+
+    app.state.signals = start_signals()
 
     scheduler = BackgroundScheduler()
-    scheduler.add_job(cleanup_old_conversations, "interval", hours=1)
+    scheduler.add_job(run_cleanup_job, "interval", hours=1)
     scheduler.start()
 
     yield
 
     scheduler.shutdown()
+    if app.state.signals is not None:
+        app.state.signals.shutdown()
 
 
 # ------------------------------------------------------------------
@@ -140,10 +158,7 @@ from mathutrice.fonctions_python.chatbot import (  # noqa: E402
     chat_stream_with_history,
     reset_conversation,
 )
-from mathutrice.fonctions_python.main import (  # noqa: E402
-    REFERENTIEL,
-    generate_mixed_test,
-)
+from mathutrice.fonctions_python.main import generate_evaluation_test  # noqa: E402
 from mathutrice.fonctions_python.session_generator import (  # noqa: E402
     build_notion_data_with_scores,
     generate_next_question,
@@ -163,6 +178,21 @@ from mathutrice.fonctions_python.type_questions.qro_generator import (  # noqa: 
 from mathutrice.lacune_evaluation.LLM_as_Evaluator import (  # noqa: E402
     diagnostiquer_depuis_competence,
 )
+
+@app.middleware("http")
+async def production_signals_context(request: Request, call_next):
+    """Run each request in a PostHog context that names the signed-in user.
+
+    Defined above SessionMiddleware's line below, so that it runs after the
+    session is loaded.
+    """
+    signals = getattr(request.app.state, "signals", None)
+    if signals is None:
+        return await call_next(request)
+    user = request.session.get("user") or {}
+    with signals.request_context(user.get("email")):
+        return await call_next(request)
+
 
 app.add_middleware(
         SessionMiddleware,
@@ -1140,6 +1170,7 @@ async def chat_complete_endpoint(data: ChatRequest):
         }
 
     except Exception as e:
+        report_caught_exception(e)
         return JSONResponse(
             status_code=500,
             content={
@@ -1271,6 +1302,7 @@ async def reset_session_endpoint(
         }
 
     except Exception as e:
+        report_caught_exception(e)
         return JSONResponse(
             status_code=500,
             content={"ok": False, "error": str(e)},
@@ -1391,6 +1423,7 @@ async def positioning_endpoint(
         return JSONResponse(status_code=400, content={"ok": False, "error": str(e)})
 
     except Exception as e:
+        report_caught_exception(e)
         return JSONResponse(status_code=500, content={"ok": False, "error": str(e)})
 
 
@@ -1428,6 +1461,7 @@ async def next_question_endpoint(
         return JSONResponse(status_code=400, content={"ok": False, "error": str(e)})
 
     except Exception as e:
+        report_caught_exception(e)
         return JSONResponse(status_code=500, content={"ok": False, "error": str(e)})
 
 
@@ -1469,6 +1503,7 @@ async def submit_answer_endpoint(
         return {"ok": True, "new_scores": result}
 
     except Exception as e:
+        report_caught_exception(e)
         return JSONResponse(status_code=500, content={"ok": False, "error": str(e)})
 
 
@@ -1540,6 +1575,7 @@ async def get_scores_endpoint(
         }
 
     except Exception as e:
+        report_caught_exception(e)
         return JSONResponse(
             status_code=500,
             content={"ok": False, "error": str(e)},
@@ -1634,6 +1670,7 @@ async def save_session_history_endpoint(
         }
 
     except Exception as e:
+        report_caught_exception(e)
         return JSONResponse(
             status_code=500,
             content={"ok": False, "error": str(e)},
@@ -1711,6 +1748,7 @@ async def get_session_history_endpoint(
         }
 
     except Exception as e:
+        report_caught_exception(e)
         return JSONResponse(
             status_code=500,
             content={"ok": False, "error": str(e)},
@@ -1747,6 +1785,7 @@ async def evaluate_qro_endpoint(
         }
 
     except Exception as e:
+        report_caught_exception(e)
         return JSONResponse(status_code=500, content={"ok": False, "error": str(e)})
 
 
@@ -1932,6 +1971,7 @@ async def feedback_endpoint(
                         break
 
             except Exception as reco_err:
+                report_caught_exception(reco_err)
                 print("Reco error:", reco_err)
 
         return {
@@ -1942,6 +1982,7 @@ async def feedback_endpoint(
         }
 
     except Exception as e:
+        report_caught_exception(e)
         print("FEEDBACK ERROR:", traceback.format_exc())
 
         return JSONResponse(
@@ -2039,6 +2080,7 @@ async def next_targeted_endpoint(
         }
 
     except Exception as e:
+        report_caught_exception(e)
         print("NEXT_TARGETED ERROR:", traceback.format_exc())
 
         return JSONResponse(
@@ -2116,6 +2158,7 @@ async def mark_training_started(
         return {"ok": True}
 
     except Exception as e:
+        report_caught_exception(e)
         return JSONResponse(
             status_code=500,
             content={"ok": False, "error": str(e)},
@@ -2168,34 +2211,24 @@ async def evaluation_endpoint(
         notion_data = build_notion_data_with_scores(data.notion_key, sso_id, session)
         notion_nom = notion_data["notion_nom"]
 
-        q_bas = generate_mixed_test(
-            notion=data.notion_key,
-            niveau="basique",
-            n_qcm=split(n_bas)[0],
-            n_qro=split(n_bas)[1],
-            n_steps=split(n_bas)[2],
-            notion_data_override=notion_data,
+        questions, n_asked = generate_evaluation_test(
+            notion_data,
+            [
+                ("basique", *split(n_bas)),
+                ("solide", *split(n_sol)),
+                ("expert", *split(n_exp)),
+            ],
         )
 
-        q_sol = generate_mixed_test(
-            notion=data.notion_key,
-            niveau="solide",
-            n_qcm=split(n_sol)[0],
-            n_qro=split(n_sol)[1],
-            n_steps=split(n_sol)[2],
-            notion_data_override=notion_data,
-        )
-
-        q_exp = generate_mixed_test(
-            notion=data.notion_key,
-            niveau="expert",
-            n_qcm=split(n_exp)[0],
-            n_qro=split(n_exp)[1],
-            n_steps=split(n_exp)[2],
-            notion_data_override=notion_data,
-        )
-
-        questions = q_bas + q_sol + q_exp
+        if not questions:
+            return JSONResponse(
+                status_code=503,
+                content={
+                    "ok": False,
+                    "error": "Le service de génération est saturé ou indisponible. "
+                    "Aucune question n'a pu être créée : réessayez dans une minute.",
+                },
+            )
 
         seen = set()
         unique_questions = []
@@ -2216,9 +2249,11 @@ async def evaluation_endpoint(
             "questions": questions,
             "notion_nom": notion_nom,
             "n_questions": len(questions),
+            "n_missing": n_asked - len(questions),
         }
 
     except Exception as e:
+        report_caught_exception(e)
         return JSONResponse(status_code=500, content={"ok": False, "error": str(e)})
 
 
@@ -2300,6 +2335,7 @@ async def get_recommendations_endpoint(
         }
 
     except Exception as e:
+        report_caught_exception(e)
         return JSONResponse(
             status_code=500,
             content={"ok": False, "error": str(e)},

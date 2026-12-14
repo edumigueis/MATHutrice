@@ -1,74 +1,180 @@
 # MATHutrice
 
-MATHutrice is an educational tutor powered by an LLM designed to support first-year students in learning mathematical tools. 
+An LLM-based tutor that helps EPF first-year students practise mathematical
+tools. A student signs in, picks a **notion** (trigonometry, logarithms,
+polynomials…), and works through **competences** with generated exercises —
+multiple choice, open answer, and step by step. Answers are corrected by the
+**LLM endpoint**, scores are stored per competence, and the tutor recommends
+the notions a student is weakest on. A free chat is available alongside the
+exercises. Teachers and admins get their own pages, including PDF upload.
 
-To provide an optimal learning experience, the application offers a clear and intuitive interface where students can:
-- Benefit from simple and structured navigation.
-- Gain visibility on their progression (both globally and by specific subthemes).
-- Quickly access practice sessions (e.g., via the "M'entraîner" button on module pages like Trigonometry).
-- Track evaluated skills based on EPF/Moodle standards.
+The vocabulary this project uses — *notion*, *competence*, **connexion de
+développement**, **LLM endpoint** — is defined in [`GLOSSARY.md`](GLOSSARY.md).
+Decisions that shaped the code are in [`docs/adr/`](docs/adr/).
 
-*Visual mockup for the home page:*
-<img width="934" height="522" alt="image" src="https://github.com/user-attachments/assets/faa9c372-129c-4414-9160-f5f263b10f12" />
+## Run it locally
 
----
-
-## Running locally
-
-Requires [uv](https://docs.astral.sh/uv/). It installs the Python version in `.python-version` and the dependency versions in `uv.lock`.
+Requires **Python 3.14** (the exact version is in `.python-version`) and
+[uv](https://docs.astral.sh/uv/), which installs that Python and the locked
+dependency versions from `uv.lock`.
 
 ```sh
-git clone -b course-2026 <your fork URL> mathutrice
-cd mathutrice
 uv sync
-cp .env.example .env      # then set LLM_API_KEY in .env
-uv run python -m mathutrice.fonctions_python.seed   # notions and competences
-uv run uvicorn mathutrice.app:app --port 8000
+. .venv/bin/activate
+cp .env.example .env
 ```
 
-Then open <http://localhost:8000/>. To check that everything works, follow [docs/smoke-test.md](docs/smoke-test.md).
-
-### Environment variables
-
-`.env.example` lists every setting with its default; `.env` is git-ignored, so a key never reaches a commit.
-
-- `LLM_API_KEY` (required): key for the LLM endpoint. The default endpoint is Mistral (<https://console.mistral.ai>, a free account works). The application refuses to start without it.
-- `LLM_BASE_URL`, `LLM_MODEL`: the OpenAI-compatible endpoint and its model.
-- `DATABASE_URL`: SQLite file by default (`sqlite:///./mathutrice.db`), created in the directory you start from.
-- `SESSION_SECRET` (required): signs session cookies.
-- `AUTH_MODE`: `dev` (default in `.env.example`) or `entra`. When unset, it defaults to `entra`.
-
-### Seeding the database
-
-Modules and training need the notions and competences of the referentiel in the database. The seed script creates them from `mathutrice/referentiel.py`, and can be re-run safely:
+Then set `LLM_API_KEY` in `.env` to the key for your LLM endpoint. Everything
+else in `.env.example` has a working default for a local run. Start the
+application from the repository root:
 
 ```sh
-uv run python -m mathutrice.fonctions_python.seed
+uvicorn mathutrice.app:app --port 8000
 ```
 
-### Architecture check
+It listens on <http://localhost:8000/>.
 
-Package boundaries are enforced; see [mathutrice/README.md](mathutrice/README.md).
+On the first start the tables are created and the reference data is inserted:
+the notions and competences of `referentiel.py`, and one demonstration account
+per role:
+
+| Email | Role |
+| --- | --- |
+| `eleve@epf.fr` | Student |
+| `enseignant@epf.fr` | Teacher |
+| `admin@epf.fr` | Admin |
+
+Only rows that are missing get inserted, so nothing is written when the data is
+already there and restarting is safe. Only `@epf.fr` and `@epfedu.fr` addresses
+may sign in.
+
+To check that a fresh clone actually works, follow
+[`docs/smoke-test.md`](docs/smoke-test.md).
+
+## Design
+
+The Design Document for this fork is
+[EPF-MDE/MATHutrice#108](https://github.com/EPF-MDE/MATHutrice/issues/108);
+its working copy is [`docs/design-document.md`](docs/design-document.md).
+
+## Deployment
+
+The fork is deployed to two Azure App Service apps on one plan: **Fork staging**
+and **Fork production**. Each runs the same Docker image (see the `Dockerfile`),
+one process: `uvicorn`, which also runs the hourly clean-up of old conversations.
+
+- **Staging, automatic.** A push to `course-2026` runs the `architecture` and
+  `test` jobs of `.github/workflows/ci.yml`. Only if both pass, `deploy-staging`
+  builds one image tagged with the commit, pushes it to `ghcr.io`, writes the
+  environment's settings to the app and waits until it answers. Pull requests
+  never deploy. The package must be **Public** in its Package settings, so that
+  Azure can pull it.
+- **Production, by hand.** Run the *Promote to production* workflow
+  (`.github/workflows/promote.yml`). It builds nothing: it takes the newest
+  push run of `course-2026` whose `deploy-staging` passed (logging each run it
+  skips) and deploys that run's image to production.
+- **Settings.** Each GitHub Environment (`staging`, `production`) holds five
+  variables (`AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`,
+  `AZURE_RESOURCE_GROUP`, `AZURE_WEBAPP_NAME`) and its own secrets
+  `DEV_LOGIN_KEY`, `SESSION_SECRET` and `LLM_API_KEY`, plus optionally
+  `POSTHOG_PROJECT_TOKEN`. The other settings are constants in the deploy action
+  (`.github/actions/deploy-to-app-service/action.yml`).
+- **Data.** SQLite lives on the container's disk: it is reseeded at each deploy
+  (issue #104).
+
+## Configuration
+
+Every variable the application reads is listed, with comments, in
+`.env.example`. In short:
+
+| Variable | Meaning |
+| --- | --- |
+| `DATABASE_URL` | SQLAlchemy URL. SQLite by default; PostgreSQL where it is deployed. |
+| `LLM_BASE_URL` | The OpenAI-compatible **LLM endpoint** every LLM call goes through. **Required.** |
+| `LLM_MODEL` | The model served by that endpoint. **Required.** |
+| `LLM_API_KEY` | The key for that endpoint. **Required.** |
+| `SESSION_SECRET` | Signing key for the session cookie. **Required.** |
+| `AUTH_MODE` | `entra` (the default, Microsoft Entra ID) or `dev`. |
+| `DEV_LOGIN_KEY` | Optional shared key protecting the `/dev/login` page. Ignored when `AUTH_MODE=entra`. |
+| `CLIENT_ID`, `CLIENT_SECRET`, `TENANT_ID` | The Entra application. Needed when `AUTH_MODE=entra`. |
+| `REDIRECT_URL` | Where Entra sends the user back after sign-in — this host's `/auth`. |
+| `POST_LOGOUT_REDIRECT_URL` | Where Entra sends the user after sign-out — this host's `/test_login`. |
+
+The LLM defaults in `.env.example` use the Mistral API: get a key at
+<https://console.mistral.ai> (a free account works). Any other OpenAI-compatible
+endpoint works by changing the three `LLM_*` variables.
+
+No key belongs in the repository. `.env` is not committed; `.env.example` holds
+names and placeholders only.
+
+## Connexion de développement (`AUTH_MODE=dev`)
+
+With `AUTH_MODE=dev`, the application serves `/dev/login`, where you pick an
+email address and a role and are signed in as that user **with no proof of
+identity**. It is what lets you run MATHutrice without Entra credentials. A red
+banner shows on every application page while it is on.
+
+**It must never reach production.** In the deployment checklist:
+
+- `AUTH_MODE` unset or `entra`
+- `SESSION_SECRET` set to a random value, not the placeholder
+- `DATABASE_URL` pointing at the deployed database
+- `LLM_API_KEY` supplied by the environment, never committed
+- `CLIENT_ID`, `CLIENT_SECRET`, `TENANT_ID`, `REDIRECT_URL` and
+  `POST_LOGOUT_REDIRECT_URL` set for the real host
+
+`DEV_LOGIN_KEY` narrows who can reach the `/dev/login` page: when it is set, the
+page asks for it and refuses the sign-in without it.
+
+**`SESSION_SECRET` is the real gate, not `DEV_LOGIN_KEY`.** The session cookie
+is signed with `SESSION_SECRET`; anyone who knows its value can forge a cookie
+for any user and any role, and never sees the sign-in page at all. Leaving the
+placeholder from `.env.example` in place on a reachable host makes
+`DEV_LOGIN_KEY` decorative.
+
+Signing in from a script means keeping the session cookie between requests:
 
 ```sh
-uv run tach check
-uv run python scripts/check_cycles.py
+curl -s -c cookies.txt -X POST \
+  -d 'email=eleve@epf.fr&role=student' \
+  http://localhost:8000/dev/login
+
+curl -s -b cookies.txt http://localhost:8000/
 ```
 
-## Development sign-in (forks and non-Entra environments)
+The first call answers `303` with a `Set-Cookie: session=…`. `role` is
+`student`, `teacher` or `admin`; `name` is optional and defaults to the existing
+user's name, or one derived from the address. Add `-d 'key=…'` when
+`DEV_LOGIN_KEY` is set.
 
-With `AUTH_MODE=dev`, `/dev/login` signs you in as any `@epfedu.fr` address and role (Student, Teacher or Admin), with no proof of identity. Never use it in production.
+## Layout
 
-- `DEV_LOGIN_KEY`: optional shared key protecting the sign-in page. Empty means no key.
-- `SESSION_SECRET`: if it keeps the placeholder value of `.env.example`, anyone can forge a session cookie, so replace it with a random secret on any deployed environment.
-- `REDIRECT_URL`, `POST_LOGOUT_REDIRECT_URL`: only used with `AUTH_MODE=entra`.
+```
+mathutrice/            the application package
+  app.py               FastAPI routes
+  models.py            the SQLModel tables
+  database.py          the engine and session
+  referentiel.py       the notions and competences reference data
+  seed.py              inserts the missing reference data at startup
+  llm_client.py        the OpenAI-compatible client every LLM call goes through
+  fonctions_python/    exercise generation and correction
+  lacune_evaluation/   gap detection from a student's answers
+  templates/, static/  the pages
+  rag_documents/       PDFs uploaded by teachers (runtime data, kept out of the wheel)
+docs/                  the smoke test and the ADRs
+scripts/               the architecture checks
+```
 
-### Scripted sign-in (curl)
+Package boundaries are machine-checked: a name starting with `_` cannot be
+imported from outside its package, and packages may not form an import cycle.
+Read [`mathutrice/README.md`](mathutrice/README.md) before adding a package or
+importing across one, and run the checks with:
 
 ```sh
-# Sign in and save the session cookie
-curl -c cookie.txt -d "email=student@epfedu.fr" -d "role=Student" -d "key=YOUR_DEV_LOGIN_KEY"      http://localhost:8000/dev/login
-
-# Use it on later requests
-curl -b cookie.txt http://localhost:8000/
+tach check
+python scripts/check_cycles.py
 ```
+
+## Licence
+
+MIT — see [`LICENSE`](LICENSE).

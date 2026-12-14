@@ -31,12 +31,23 @@ from mathutrice.fonctions_python.type_questions.steps_generator import (
     run_test as run_sbs,
     ask_exercice as ask_sbs_exercice,
 )
-from mathutrice.fonctions_python.base_generator import choisir_competence, update_scores
-from mathutrice.referentiel import REFERENTIEL
+from mathutrice.fonctions_python.base_generator import (
+    call_llm,
+    choisir_competence,
+    update_scores,
+)
+from mathutrice.fonctions_python.type_questions import (
+    qcm_generator,
+    qro_generator,
+    steps_generator,
+)
+from mathutrice.question_generation import generate_questions
 from mathutrice.lacune_evaluation.LLM_as_Evaluator import (
     diagnostiquer_depuis_competence,
     afficher_resultat,
 )
+from mathutrice.referentiel import REFERENTIEL
+
 # ─── NOTIONS DISPONIBLES ──────────────────────────────────────────────────────
 
 # NOTIONS = [
@@ -245,6 +256,101 @@ def generate_mixed_test(
         test.extend(steps)
 
     return test
+
+
+def generate_evaluation_test(
+    notion_data: dict, plan: list[tuple[str, int, int, int]]
+) -> tuple[list[dict], int]:
+    """Build an evaluation test with every LLM call in one concurrent batch.
+
+    `plan` is one (niveau, n_qcm, n_qro, n_steps) per level. Returns the
+    questions that came back and how many prompts were sent, so the caller can
+    tell the student how many are missing.
+    """
+    notion_nom = notion_data["notion_nom"]
+    jobs = []  # (prompt, parse, type, niveau, competences)
+
+    for niveau, n_qcm, n_qro, n_steps in plan:
+        used_codes: set = set()
+
+        def choose(type_ex: str, niveau=niveau, used_codes=used_codes):
+            pool = [
+                c for c in notion_data["competences"] if c["code"] not in used_codes
+            ] or notion_data["competences"]
+            comp = choisir_competence({**notion_data, "competences": pool}, type_ex, niveau)
+            for c in comp if isinstance(comp, list) else [comp] if comp else []:
+                used_codes.add(c["code"])
+            return comp
+
+        for _ in range(n_qcm):
+            comp = choose("qcm")
+            if comp:
+                jobs.append(
+                    (
+                        qcm_generator.build_prompt(notion_nom, comp),
+                        lambda raw: qcm_generator.post_process(
+                            qcm_generator.parse_and_validate(raw)
+                        ),
+                        "qcm",
+                        niveau,
+                        comp,
+                    )
+                )
+        for _ in range(n_qro):
+            comp = choose("qro")
+            if comp:
+                jobs.append(
+                    (
+                        qro_generator.build_prompt(notion_nom, comp),
+                        qro_generator.parse_and_validate,
+                        "qro",
+                        niveau,
+                        comp,
+                    )
+                )
+        for _ in range(n_steps):
+            comp = choose("sbs")
+            if comp:
+                jobs.append(
+                    (
+                        steps_generator.build_prompt(notion_nom, comp),
+                        steps_generator.parse_and_validate,
+                        "sbs",
+                        niveau,
+                        comp,
+                    )
+                )
+
+    # generate_questions takes one `parse` for all prompts, but each format has
+    # its own: the llm tags its answer with the format, `parse` dispatches on it.
+    parsers = {
+        "qcm": lambda raw: qcm_generator.post_process(
+            qcm_generator.parse_and_validate(raw)
+        ),
+        "qro": qro_generator.parse_and_validate,
+        "sbs": steps_generator.parse_and_validate,
+    }
+    type_of = {job[0]: job[2] for job in jobs}
+
+    def tagged_llm(prompt: str) -> str:
+        return type_of[prompt] + "\n" + call_llm(prompt)
+
+    def parse(tagged: str) -> dict:
+        fmt, raw = tagged.split("\n", 1)
+        return parsers[fmt](raw)
+
+    results = generate_questions([job[0] for job in jobs], tagged_llm, parse)
+
+    questions = []
+    for (_, _, fmt, niveau, comp), q in zip(jobs, results):
+        if q is None:
+            continue
+        q["competences_cibles" if fmt == "sbs" else "competence_cible"] = comp
+        q["type"] = fmt
+        q["notion_nom"] = notion_nom
+        q["niveau"] = niveau
+        questions.append(q)
+    return questions, len(jobs)
 
 
 def afficher_competences_dict(competences_dict: dict) -> None:

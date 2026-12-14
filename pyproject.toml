@@ -3,7 +3,7 @@ name = "mathutrice"
 version = "0.1.0"
 description = "LLM-based tutor that helps EPF first-year students practise mathematical tools."
 license = "MIT"
-requires-python = ">=3.10,<3.15"
+requires-python = ">=3.14,<3.15"
 dependencies = [
     "mistralai==1.12.3",
     "openai==3.14.1",
@@ -21,6 +21,9 @@ dependencies = [
     "pydantic==2.13.4",
     "starlette==0.52.1",
     "sympy==1.14.0",
+    "posthog==7.60.0",
+    "opentelemetry-sdk==1.44.0",
+    "opentelemetry-exporter-otlp-proto-http==1.44.0",
 ]
 
 [build-system]
@@ -36,5 +39,6 @@ wheel-exclude = ["mathutrice/rag_documents"]
 
 [dependency-groups]
 dev = [
+    "pytest>=9.2.0",
     "tach~=0.35.0",
 ]
